@@ -117,6 +117,7 @@ before(async () => {
   dex = d.address
   ;[dexVault] = await getProgramDerivedAddress({ programAddress: perc, seeds: ['dvlt', enc.encode(dex)] })
   await must([plain(action(bytes(0, 0), [s(d, true), s(payer, true), r(mint), w(dexVault), r(TOKEN), r(v3.SYSTEM_PROGRAM)]))])
+  svm.warpToSlot(55n) // a real chain is never at slot 0
   market = await fresh(MARKET_SIZE)
   const terms = [500n, 250n, 50n, 2n, 5n, 1_000n * COIN, 9000n, USD, 0n, 5000n]
   const nobody = enc.encode(payer.address)

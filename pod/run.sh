@@ -13,7 +13,7 @@ git clone -q https://github.com/aeyakovenko/percolator-lean && cd percolator-lea
 git checkout -q a6c7e9d
 lake build lean-svm:lean-svm Percolator.Core.Program
 mkdir -p build
-LEAN_PATH=.lake/packages/lean-svm/.lake/build/lib/lean:.lake/build/lib/lean .lake/packages/lean-svm/.lake/build/bin/lean-svm build Percolator.Core.Program Percolator.Core.program -o build/percolator.so
+LEAN_PATH=.lake/packages/lean-svm/.lake/build/lib/lean:.lake/build/lib/lean .lake/packages/lean-svm/.lake/build/bin/lean-svm build Percolator.Core.Program Percolator.Core.program -o build/percolator.so --certify
 sha256sum build/percolator.so | tee /root/out/sha256
 grep -q "$(cut -d' ' -f1 /root/out/sha256)" programs.json
 gzip -9c build/percolator.so | base64 -w0 > /root/out/percolator.so.gz.b64
