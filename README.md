@@ -11,8 +11,7 @@ on Percolator core (commit a6c7e9d, compiled file matching its programs.json).
 
 - `npm run build`, then `npm test`
 - `tests/gate.test.mjs` the gate, with a token transfer as the instruction
-- `tests/percolator.test.mjs` the vault trading on Percolator (skipped until `tests/percolator/percolator.so` is there)
-- `pod/` compiling Percolator and running its proof
+- `tests/percolator.test.mjs` the vault trading on Percolator (skipped until `tests/percolator/percolator.so` is there, see below)
 
 Not done yet: closing a vault, the chat and game side, devnet.
 
@@ -20,3 +19,14 @@ Not done yet: closing a vault, the chat and game side, devnet.
 
 Perps run on [Percolator](https://github.com/aeyakovenko/percolator-lean) by Anatoly Yakovenko (Apache-2.0).
 Tested against commit a6c7e9d. We did not write or audit Percolator.
+
+To run the perps tests, build Percolator's core program from upstream and copy it in:
+
+    git clone https://github.com/aeyakovenko/percolator-lean && cd percolator-lean && git checkout a6c7e9d
+    lake build lean-svm:lean-svm Percolator.Core.Program
+    mkdir -p build
+    LEAN_PATH=.lake/packages/lean-svm/.lake/build/lib/lean:.lake/build/lib/lean \
+      .lake/packages/lean-svm/.lake/build/bin/lean-svm build Percolator.Core.Program Percolator.Core.program \
+      -o build/percolator.so --certify
+
+Check its sha256 against `programs.json`, then put it in `tests/percolator/percolator.so`.
