@@ -13,3 +13,8 @@ on Percolator core (commit a6c7e9d, compiled file matching its programs.json).
 - `pod/` compiling Percolator and running its proof
 
 Not done yet: closing a vault, the chat and game side, devnet.
+
+## Percolator
+
+Perps run on [Percolator](https://github.com/aeyakovenko/percolator-lean) by Anatoly Yakovenko (Apache-2.0).
+Tested against commit a6c7e9d. We did not write or audit Percolator.
