@@ -1,4 +1,6 @@
-# Vault v3 (experiment)
+# Brainblox Perps
+
+Percolator perps through vault v3, our two-signature vault. Experiment.
 
 Not audited, not deployed, local only.
 
