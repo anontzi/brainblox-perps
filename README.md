@@ -15,6 +15,12 @@ on Percolator core (commit a6c7e9d, compiled file matching its programs.json).
 
 Not done yet: closing a vault, the chat and game side, devnet.
 
+## Vault in Lean
+
+[`lean/`](lean/) is a second vault, written in Lean and compiled with
+[lean-svm](https://github.com/aeyakovenko/lean-svm), with ML-DSA-44 verification in Lean too. It sends SOL only; it
+cannot call Percolator or any other program yet.
+
 ## Percolator
 
 Perps run on [Percolator](https://github.com/aeyakovenko/percolator-lean) by Anatoly Yakovenko (Apache-2.0).

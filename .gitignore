@@ -1,3 +1,5 @@
 node_modules/
 program/target/
 tests/percolator/
+lean/build/
+lean/.lean-svm/
