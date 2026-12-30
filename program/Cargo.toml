@@ -1,0 +1,30 @@
+[package]
+name = "bloxvault-v3"
+version = "0.1.0"
+edition = "2024"
+description = "Brainblox vault v3 (experiment): a two-signature gate (Ed25519 + ML-DSA-44) that lets a vault carry out one signed instruction on another program."
+license = "Apache-2.0"
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+# Which network the program is built for. It is part of every signed order,
+# so an order signed for devnet can never run on mainnet.
+default = ["devnet"]
+devnet = []
+mainnet = []
+
+[dependencies]
+pinocchio = "0.9"
+pinocchio-system = "0.3"
+pinocchio-pubkey = "0.3"
+solana-ml-dsa = { git = "https://github.com/blueshift-gg/solana-ml-dsa", rev = "ffbadd4c42d4f22def26374c0854a7f72a514dc1" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+opt-level = 3
