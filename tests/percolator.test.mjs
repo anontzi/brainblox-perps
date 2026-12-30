@@ -1,5 +1,6 @@
 // The v3 vault trading perps on Percolator in LiteSVM: its own program, unchanged, with the vault as the trader.
-// Needs tests/percolator/percolator.so (compiled from aeyakovenko/percolator-lean, see pod/run.sh).
+// Needs tests/percolator/percolator.so (compiled from aeyakovenko/percolator-lean, see README.md)
+// and lean/build/guard.so (./lean/build.sh).
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
@@ -13,10 +14,11 @@ import * as v3 from '../sdk/index.mjs'
 
 const SO = new URL('../program/target/deploy/bloxvault_v3.so', import.meta.url).pathname
 const PERC = new URL('./percolator/percolator.so', import.meta.url).pathname
-const skip = existsSync(PERC) ? false : 'percolator.so is not there yet'
+const GUARD = new URL('../lean/build/guard.so', import.meta.url).pathname
+const skip = existsSync(PERC) && existsSync(GUARD) ? false : 'percolator.so or guard.so is not there yet'
 const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
 const enc = getAddressEncoder()
-let svm, program, payer, executor, mldsa, wallet, vault, lastSize
+let guard, svm, program, payer, executor, mldsa, wallet, vault, lastSize
 
 async function send(signer, ixs) {
   const msg = pipe(
@@ -107,6 +109,8 @@ before(async () => {
   perc = (await generateKeyPairSigner()).address
   svm.addProgramFromFile(program, SO)
   svm.addProgramFromFile(perc, PERC)
+  guard = (await generateKeyPairSigner()).address
+  svm.addProgramFromFile(guard, GUARD)
   ;[payer, executor, oracle, other] = await Promise.all([1, 2, 3, 4].map(() => generateKeyPairSigner()))
   for (const k of [payer, executor]) svm.airdrop(k.address, lamports(20_000_000_000n))
   mint = (await generateKeyPairSigner()).address
@@ -145,8 +149,16 @@ const me = () => ({ p: mine.address, who: { address: vault, signer: true } })
 const them = () => ({ p: theirs.address, who: s(other) })
 
 test('the vault opens a Percolator account with both signatures', { skip }, () => ok('open account', open()))
+/** After the instruction the vault's USDC account still holds at least `atLeast`. */
+const floor = (a, atLeast) => ({ ...a, guard: { program: guard, floors: [{ account: vaultUsdc, atLeast }] } })
+
 test('the vault deposits USDC', { skip }, async () => {
-  await ok('deposit', deposit(100n * USD))
+  // The signed floor: of 500 USDC, at least 400 must stay. A deposit of 100 passes, a higher floor refuses it.
+  const over = await own('refused', floor(deposit(100n * USD), 401n * USD))
+  assert.equal(over.ok, false)
+  assert.ok(over.logs.includes(`Program ${guard} failed: custom program error: 0x4`), over.logs)
+  assert.equal(u64(vaultUsdc, 64), 500n * USD)
+  await ok('deposit', floor(deposit(100n * USD), 400n * USD))
   assert.equal(u64(vaultUsdc, 64), 400n * USD)
 })
 test('the wallet alone can not open a position', { skip }, async () => {
@@ -164,6 +176,6 @@ test('the vault closes the position and takes money out', { skip }, async () => 
   await ok('close', trade(them(), me(), COIN / 10n))
   const left = position(mine.address)
   assert.ok(left === null || left.contracts === 0n)
-  await ok('withdraw', withdraw(90n * USD, left ? [market.address] : []))
+  await ok('withdraw', floor(withdraw(90n * USD, left ? [market.address] : []), 490n * USD))
   assert.equal(u64(vaultUsdc, 64), 490n * USD)
 })

@@ -8,18 +8,24 @@
 //! - 0 GrowVault  as in v2
 //! - 1 LockVault  as in v2
 //! - 2 Act        accounts: [executor (signer, writable), vault (writable), instructions sysvar, target program,
-//!                          then the accounts of the inner instruction, in its own order]
-//!                data: 2 | order (165 bytes) | ML-DSA-44 signature (2,420) | n u8 | n flag bytes | inner data
+//!                          then the accounts of the inner instruction, in its own order,
+//!                          then the guard program if there are floors]
+//!                data: 2 | order (165 bytes) | ML-DSA-44 signature (2,420) | n u8 | n flag bytes
+//!                      | k u8 | k x (inner account index u8, floor u64) | inner data
 //!                flags: 1 = signer, 2 = writable
 //!
 //! Order: "bloxvault-v3" | network u8 | this program | vault | number u64 | expires i64 | target program
-//!        | sha256(n | n x (account key, flags) | inner data) | fee u64
+//!        | sha256(n | n x (account key, flags) | k | k x floor | guard program if k > 0 | inner data) | fee u64
+//!
+//! Floors: both signatures can require that a token account of the vault still holds at least a given amount after
+//! the instruction. The check itself is the guard program, written in Lean (lean/Guard.lean): the vault calls it
+//! once per floor with [token account, vault], and if it fails the whole transaction fails.
 
 #![no_std]
 
 use pinocchio::{
     account_info::AccountInfo,
-    cpi::slice_invoke_signed,
+    cpi::{slice_invoke, slice_invoke_signed},
     instruction::{AccountMeta, Instruction, Seed, Signer},
     log::sol_log,
     no_allocator, nostd_panic_handler, program_entrypoint,
@@ -44,6 +50,8 @@ pub const NETWORK: u8 = 1;
 pub const ORDER_LEN: usize = 165;
 /// The most accounts an inner instruction can have.
 pub const MAX_INNER: usize = 24;
+/// The most floors one order can carry.
+pub const MAX_FLOORS: usize = 2;
 const SIGNER: u8 = 1;
 const WRITABLE: u8 = 2;
 
@@ -173,7 +181,7 @@ fn check_address(program_id: &Pubkey, vault: &AccountInfo, hash: &[u8], bump: u8
 }
 
 fn act(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
-    let [executor, vault, sysvar_ix, target, inner @ ..] = accounts else { return Err(Fail::BadAccounts.into()) };
+    let [executor, vault, sysvar_ix, target, rest @ ..] = accounts else { return Err(Fail::BadAccounts.into()) };
     let fixed = ORDER_LEN + SIGNATURE_LEN + 1;
     if data.len() < fixed {
         return Err(Fail::BadInstruction.into());
@@ -181,11 +189,24 @@ fn act(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramRes
     let order = &data[..ORDER_LEN];
     let signature = &data[ORDER_LEN..ORDER_LEN + SIGNATURE_LEN];
     let n = data[fixed - 1] as usize;
-    if n > MAX_INNER || inner.len() != n || data.len() < fixed + n {
+    if n > MAX_INNER || rest.len() < n || data.len() < fixed + n + 1 {
         return Err(Fail::BadInstruction.into());
     }
     let flags = &data[fixed..fixed + n];
-    let inner_data = &data[fixed + n..];
+    let k = data[fixed + n] as usize;
+    let guards_len = 1 + 9 * k;
+    if k > MAX_FLOORS || data.len() < fixed + n + guards_len {
+        return Err(Fail::BadInstruction.into());
+    }
+    let guards = &data[fixed + n..fixed + n + guards_len];
+    let inner_data = &data[fixed + n + guards_len..];
+    // With floors, the guard program follows the inner accounts; without, nothing does.
+    let (inner, after) = rest.split_at(n);
+    let guard = match (k, after) {
+        (0, []) => None,
+        (1.., [guard]) if guard.key() != program_id => Some(guard),
+        _ => return Err(Fail::BadInstruction.into()),
+    };
     if !executor.is_signer() || !executor.is_writable() || !vault.is_writable() {
         return Err(Fail::BadAccounts.into());
     }
@@ -212,15 +233,19 @@ fn act(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramRes
 
     // The signed hash covers the inner instruction exactly: its accounts, their flags and its data.
     let count = [n as u8];
-    let mut parts: [&[u8]; 2 + 2 * MAX_INNER] = [&[]; 2 + 2 * MAX_INNER];
+    let mut parts: [&[u8]; 4 + 2 * MAX_INNER] = [&[]; 4 + 2 * MAX_INNER];
     parts[0] = &count;
     for i in 0..n {
         parts[1 + 2 * i] = inner[i].key().as_ref();
         parts[2 + 2 * i] = &flags[i..i + 1];
     }
-    parts[1 + 2 * n] = inner_data;
+    parts[1 + 2 * n] = guards;
+    if let Some(guard) = guard {
+        parts[2 + 2 * n] = guard.key().as_ref();
+    }
+    parts[3 + 2 * n] = inner_data;
     let mut action = [0u8; 32];
-    sha256_parts(&parts[..2 + 2 * n], &mut action);
+    sha256_parts(&parts[..4 + 2 * n], &mut action);
     if action != order[125..157] {
         return Err(Fail::WrongAction.into());
     }
@@ -265,6 +290,14 @@ fn act(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramRes
     let seeds = [Seed::from(b"vault3"), Seed::from(&hash), Seed::from(&bump_b)];
     let signer = [Signer::from(&seeds)];
     slice_invoke_signed(&Instruction { program_id: target.key(), data: inner_data, accounts: metas }, &infos[..n], &signer)?;
+
+    if let Some(guard) = guard {
+        for floor in guards[1..].chunks_exact(9) {
+            let token = inner.get(floor[0] as usize).ok_or(Fail::BadInstruction)?;
+            let metas = [AccountMeta::readonly(token.key()), AccountMeta::readonly(vault.key())];
+            slice_invoke(&Instruction { program_id: guard.key(), data: &floor[1..], accounts: &metas }, &[token, vault])?;
+        }
+    }
 
     if fee > 0 {
         let rent = Rent::get()?;

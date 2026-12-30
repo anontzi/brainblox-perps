@@ -50,11 +50,28 @@ export function createVaultIxs({ program, payer, bump, vault, mldsaPublicKey, wa
 
 const flagsOf = a => (a.signer ? 1 : 0) | (a.writable ? 2 : 0)
 
-/** `action` = { program, accounts: [{ address, signer, writable, keypair? }], data } */
+/** The floors as the program reads them: k, then k x (account index, floor). */
+function floorsOf(action) {
+  const floors = action.guard?.floors ?? []
+  return concat([Uint8Array.of(floors.length), ...floors.flatMap(f => {
+    const at = action.accounts.findIndex(a => a.address === f.account)
+    if (at < 0) throw new Error('a floor must be on one of the instruction accounts')
+    const least = new Uint8Array(8)
+    new DataView(least.buffer).setBigUint64(0, BigInt(f.atLeast), true)
+    return [Uint8Array.of(at), least]
+  })])
+}
+const guardProgram = action => (action.guard?.floors.length ? action.guard.program : null)
+
+/** `action` = { program, accounts: [{ address, signer, writable, keypair? }], data,
+ *               guard?: { program, floors: [{ account, atLeast }] } }.
+ * A floor means: after the instruction, that token account of the vault still holds at least `atLeast`. At most 2. */
 export function actionHash(action) {
   return sha256(concat([
     Uint8Array.of(action.accounts.length),
     ...action.accounts.flatMap(a => [enc.encode(a.address), Uint8Array.of(flagsOf(a))]),
+    floorsOf(action),
+    ...(guardProgram(action) ? [enc.encode(guardProgram(action))] : []),
     action.data,
   ]))
 }
@@ -106,9 +123,10 @@ export function actIx({ program, executor, vault, order, signature, action }) {
       { address: INSTRUCTIONS_SYSVAR, role: AccountRole.READONLY },
       { address: action.program, role: AccountRole.READONLY },
       ...inner,
+      ...(guardProgram(action) ? [{ address: guardProgram(action), role: AccountRole.READONLY }] : []),
     ],
     data: concat([Uint8Array.of(2), order, signature, Uint8Array.of(action.accounts.length),
-      Uint8Array.from(action.accounts.map(flagsOf)), action.data]),
+      Uint8Array.from(action.accounts.map(flagsOf)), floorsOf(action), action.data]),
   }
 }
 

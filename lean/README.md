@@ -12,16 +12,29 @@ Early work. Not audited, not deployed, tested in LiteSVM only.
 | `MlDsa.lean` | ML-DSA-44 verification (FIPS 204, Algorithm 8), SHAKE and NTT included |
 | `LeanVault.lean` | the vault: `init`, 22 `prepare` steps that build the key on chain, `withdraw` |
 | `LeanVaultProof.lean` | the theorem below |
+| `Guard.lean`, `GuardProof.lean` | the balance guard for the v3 vault and its theorem |
+
+## Balance guard
+
+`Guard.lean` is a separate program the v3 vault (`../program`) calls after an instruction: the token account must
+belong to the vault, have no delegate or close authority, and hold at least the signed floor. It only reads.
+
+`floor_holds` (in `GuardProof.lean`): if the guard succeeds, the balance it read is at least the floor in its data,
+the account's token owner is the second account, and it had no delegate and no close authority. Same three axioms,
+no `sorry`.
+
+Not proved: that the vault calls the guard (that part is Rust, covered by tests only), and, as below, that the
+compiled bytes behave like the Lean program. The read-bounds check reports `NOT CERTIFIED` for the guard too.
 
 ## Run it
 
-    ./lean/build.sh   # fetches lean-svm, checks the theorem, builds both programs into lean/build/
+    ./lean/build.sh   # fetches lean-svm, checks the theorems, builds the programs into lean/build/
     npm install
     node --test tests/lean-*.test.mjs
 
 A withdrawal costs about 445,000 compute units and needs a v1 transaction (the signature is 2,420 bytes).
 
-## What is proved
+## What is proved about the SOL vault
 
 `withdraw_needs_both`: if `withdraw` succeeds, the second account signed the transaction and is the owner stored
 in the vault, and ML-DSA verification returned success. It depends on `propext`, `Classical.choice` and

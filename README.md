@@ -9,9 +9,24 @@ names one exact instruction of another program (program, accounts, flags, data) 
 Percolator perps is the first target. In a local test the vault opened an account, deposited, traded and withdrew
 on Percolator core (commit a6c7e9d, compiled file matching its programs.json).
 
-- `npm run build`, then `npm test`
+### Balance floors, written in Lean
+
+Both signatures can also lock a floor: "after this instruction, this token account of the vault still holds at least
+X". The check is a small program written in Lean ([`lean/Guard.lean`](lean/Guard.lean)). The vault calls it after
+the instruction, and if the balance is under the floor, or the account got a new owner, delegate or close authority,
+the whole transaction fails. Up to two floors per order. The vault that calls it is still written in Rust.
+
+    // the deposit may not leave the vault with less than 400 USDC
+    { ...deposit, guard: { program: GUARD, floors: [{ account: vaultUsdc, atLeast: 400_000_000n }] } }
+
+Floors are optional: an order without one behaves as before. A floor is not a margin or liquidation rule inside
+Percolator.
+
+- `./lean/build.sh`, `npm run build`, then `npm test`
 - `tests/gate.test.mjs` the gate, with a token transfer as the instruction
-- `tests/percolator.test.mjs` the vault trading on Percolator (skipped until `tests/percolator/percolator.so` is there, see below)
+- `tests/lean-guard.test.mjs` the Lean balance guard on its own
+- `tests/percolator.test.mjs` the vault trading on Percolator, with floors on deposit and withdrawal (skipped until
+  `tests/percolator/percolator.so` and `lean/build/guard.so` are there, see below)
 
 Not done yet: closing a vault, the chat and game side, devnet.
 
